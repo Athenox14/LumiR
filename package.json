@@ -18,7 +18,7 @@
     "@trpc/client": "^11.8.1",
     "@trpc/server": "^11.8.1",
     "autoprefixer": "^10.4.23",
-    "axios": "^1.13.5",
+    "axios": "^1.21.1",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.6.2",
     "cheerio": "^1.2.0",
