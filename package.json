@@ -50,5 +50,8 @@
     "eslint": "^10.0.0",
     "patch-package": "^8.0.1",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "tar": "8.0.5"
   }
 }
