@@ -133,7 +133,7 @@ function parseAndValidateTargetUrl(rawUrl: string): URL {
 function parseCustomHeaders(headersParam?: string): Record<string, string> {
   if (!headersParam) return {}
 
-  let parsed: unknown = null
+  let parsed: unknown
   try {
     parsed = JSON.parse(headersParam)
   } catch {
