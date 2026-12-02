@@ -1143,7 +1143,7 @@ export const mediaRouter = router({
           statsModifier: mediaQualityModifier(statsMap.get(candidate.id)),
           watchlistGenres, catalogGenreFreqs, semanticSimilarity, now,
         })
-        let genres: string[] = []
+        let genres: string[]
         try { genres = candidate.genres ? JSON.parse(candidate.genres) : [] } catch { genres = [] }
         return {
           id: candidate.id, title: candidate.title, posterPath: candidate.posterPath,

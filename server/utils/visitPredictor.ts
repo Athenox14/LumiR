@@ -387,7 +387,7 @@ export function recordWatchStart(userId: string, mediaId: string, atMs = Date.no
 
   let outcome = 'other_type'
   if (m.mediaType === 'movie') {
-    let predicted: PredictedMovie[] = []
+    let predicted: PredictedMovie[]
     try { predicted = JSON.parse(row.predicted_media || '[]') } catch { predicted = [] }
     const same = (p: PredictedMovie) => p.id === m.id || (m.tmdbId != null && p.tmdbId === m.tmdbId)
     outcome = predicted[0] && same(predicted[0]) ? 'hit1' : predicted.some(same) ? 'hit3' : 'miss'

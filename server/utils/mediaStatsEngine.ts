@@ -125,7 +125,7 @@ function loadAllStats(): Map<string, MediaStatsRow> {
     FROM media_stats
   `).all() as any[]
   for (const r of rows) {
-    let buckets: number[] = []
+    let buckets: number[]
     try { buckets = JSON.parse(r.abandonBuckets || '[]') } catch { buckets = [] }
     map.set(r.mediaId, { ...r, abandonBuckets: Array.isArray(buckets) ? buckets : [] })
   }
@@ -194,7 +194,7 @@ export function getMediaStats(mediaIds: string[]): Map<string, MediaStatsRow> {
     FROM media_stats WHERE media_id IN (${placeholders})
   `).all(...mediaIds) as any[]
   for (const r of rows) {
-    let buckets: number[] = []
+    let buckets: number[]
     try { buckets = JSON.parse(r.abandonBuckets || '[]') } catch { buckets = [] }
     out.set(r.mediaId, { ...r, abandonBuckets: Array.isArray(buckets) ? buckets : [] })
   }
