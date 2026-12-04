@@ -10,7 +10,7 @@ import { calculateUserPreferences, calculateMatchScore } from '../../utils/prefe
 import { getAllMediaStatsCached, mediaQualityModifier, getCatalogGenreFreqs } from '../../utils/mediaStatsEngine'
 import { scoreCandidate, applyMMR } from '../../utils/recoScoring'
 import { promises as fs } from 'fs'
-import { extname, join } from 'path'
+import { dirname, extname, join, sep } from 'path'
 // Note: matchScore is only used for personalizedSections filtering, not exposed to clients
 
 // CPU usage tracking (delta-based)
@@ -544,7 +544,7 @@ export const mediaRouter = router({
     }))
     .mutation(async ({ input }) => {
       const [item] = await db
-        .select({ id: media.id })
+        .select({ id: media.id, filePath: media.filePath })
         .from(media)
         .where(eq(media.id, input.id))
         .limit(1)
@@ -566,11 +566,20 @@ export const mediaRouter = router({
         })
       }
 
+      // Confinement : le sous-titre doit être dans le dossier de la vidéo (ou un sous-dossier),
+      // chemins réels résolus (un lien symbolique ne permet pas d'en sortir). Sans ça, un admin
+      // pouvait faire lire n'importe quel fichier du serveur à ffmpeg.
+      let subtitleReal: string
       try {
-        await fs.access(input.filePath)
+        subtitleReal = await fs.realpath(input.filePath)
       } catch {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Subtitle file not found on disk' })
       }
+      const mediaDir = item.filePath ? await fs.realpath(dirname(item.filePath)).catch(() => null) : null
+      if (!mediaDir || !(subtitleReal === mediaDir || subtitleReal.startsWith(mediaDir + sep))) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'The subtitle file must be in the media folder' })
+      }
+      input.filePath = subtitleReal
 
       const existing = await db
         .select({ trackIndex: subtitleTracks.trackIndex, filePath: subtitleTracks.filePath })
