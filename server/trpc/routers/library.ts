@@ -6,7 +6,7 @@ import { media, audioTracks, subtitleTracks, settings, scanHistory, downloads } 
 import { eq, desc } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 import { promises as fs } from 'fs'
-import { basename, dirname, extname, join } from 'path'
+import { basename, dirname, extname } from 'path'
 import fg from 'fast-glob'
 import ptt from 'parse-torrent-title'
 import { searchTmdb, getTmdbInfo, tmdbInfoToMediaFields } from '../../utils/tmdb'
