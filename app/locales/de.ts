@@ -78,6 +78,8 @@ export default {
   setup: {
     welcomeTitle: 'Willkommen bei {appName}',
     setupAdminAccount: 'Richten wir Ihr Admin-Konto ein',
+    setupToken: 'Einrichtungstoken',
+    setupTokenHint: 'Wert von LUMIR_SETUP_TOKEN oder das beim Start in den Serverprotokollen ausgegebene Token.',
     yourName: 'Ihr Name',
     adminPlaceholder: 'Admin',
     adminEmailPlaceholder: 'admin@beispiel.de',

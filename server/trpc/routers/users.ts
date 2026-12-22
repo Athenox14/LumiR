@@ -148,6 +148,15 @@ export const usersRouter = router({
         })
       }
 
+      // Même règle que delete et impersonate : changer l'email ou le mot de passe
+      // d'un autre admin reviendrait à prendre son compte.
+      if (targetUser.role === 'admin' && ctx.user.role !== 'super_admin' && ctx.user.id !== targetUser.id) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'Only super admins can modify admin users',
+        })
+      }
+
       // Only super_admin can change roles to admin
       if (updates.role === 'admin' && ctx.user.role !== 'super_admin') {
         throw new TRPCError({

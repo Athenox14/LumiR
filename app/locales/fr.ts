@@ -78,6 +78,8 @@ export default {
   setup: {
     welcomeTitle: 'Bienvenue sur {appName}',
     setupAdminAccount: 'Configurons votre compte administrateur',
+    setupToken: 'Jeton d\'installation',
+    setupTokenHint: 'Valeur de LUMIR_SETUP_TOKEN, ou jeton affiché dans les journaux du serveur au démarrage.',
     yourName: 'Votre nom',
     adminPlaceholder: 'Admin',
     adminEmailPlaceholder: 'admin@exemple.com',

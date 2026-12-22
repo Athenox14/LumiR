@@ -1,13 +1,10 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { requireAdmin } from '../../utils/currentUser'
 import { fetchLatestRelease, getReleaseZipAsset } from '../../utils/releases'
 
 export default defineEventHandler(async (event) => {
-  const session = await getUserSession(event)
-  const role = (session?.user as any)?.role
-  if (role !== 'admin' && role !== 'super_admin') {
-    throw createError({ statusCode: 403, statusMessage: 'Forbidden' })
-  }
+  await requireAdmin(event)
 
   let release
   try {

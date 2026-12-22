@@ -127,7 +127,7 @@ npm run build
 node .output/server/index.mjs
 ```
 
-At first launch, LumiR opens a setup wizard so the admin account and core instance settings can be configured from the UI.
+At first launch, LumiR opens a setup wizard so the admin account and core instance settings can be configured from the UI. Creating that first account requires a setup token: the value of `LUMIR_SETUP_TOKEN` if set, otherwise the random token printed in the server logs at startup.
 
 ## Plugins
 

@@ -1,13 +1,10 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { requireAdmin } from '../../utils/currentUser'
 
 export default defineEventHandler(async (event) => {
   // Check admin auth
-  const session = await getUserSession(event)
-  const role = (session?.user as any)?.role
-  if (role !== 'admin' && role !== 'super_admin') {
-    throw createError({ statusCode: 403, statusMessage: 'Forbidden' })
-  }
+  await requireAdmin(event)
 
   let commitSha = 'dev'
   let version = 'dev'

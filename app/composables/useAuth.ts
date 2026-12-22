@@ -36,10 +36,10 @@ export function useAuth() {
     }
   }
 
-  async function register(email: string, password: string, displayName: string) {
+  async function register(email: string, password: string, displayName: string, setupToken?: string) {
     loading.value = true
     try {
-      const result = await trpc.auth.register.mutate({ email, password, displayName })
+      const result = await trpc.auth.register.mutate({ email, password, displayName, setupToken })
       await fetchSession() // Refresh session after register
       return result
     } finally {
