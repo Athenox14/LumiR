@@ -6,6 +6,17 @@ import { users, settings } from '../../db/schema'
 import { eq, sql } from 'drizzle-orm'
 import bcrypt from 'bcryptjs'
 import { v4 as uuidv4 } from 'uuid'
+import { createAttemptLimiter } from '../../utils/attemptLimiter'
+import { isSetupToken } from '../../utils/setupToken'
+
+// Le jeton d'installation est global : fenêtre courte, pour ne pas bloquer l'installateur.
+const setupLimiter = createAttemptLimiter(10, 60_000)
+const loginLimiter = createAttemptLimiter(20, 5 * 60_000)
+
+const tooManyAttempts = () => new TRPCError({
+  code: 'TOO_MANY_REQUESTS',
+  message: 'Too many failed attempts, please try again in a few minutes',
+})
 
 export const authRouter = router({
   // Register new user
@@ -14,11 +25,21 @@ export const authRouter = router({
       email: z.string().email(),
       password: z.string().min(8),
       displayName: z.string().min(2).max(50),
+      setupToken: z.string().max(500).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       // Check if any users exist (first user becomes super_admin)
       const existingUsers = await db.select().from(users).limit(1)
       const isFirstUser = existingUsers.length === 0
+
+      // Le premier compte administre l'instance : il faut prouver qu'on gère le serveur.
+      if (isFirstUser) {
+        if (setupLimiter.isBlocked('setup')) throw tooManyAttempts()
+        if (!isSetupToken(input.setupToken)) {
+          setupLimiter.recordFailure('setup')
+          throw new TRPCError({ code: 'FORBIDDEN', message: 'Invalid setup token' })
+        }
+      }
 
       // Check if registration is enabled (skip for first user / setup)
       if (!isFirstUser) {
@@ -49,14 +70,21 @@ export const authRouter = router({
       const userId = uuidv4()
       const role = isFirstUser ? 'super_admin' : 'user'
 
-      await db.insert(users).values({
-        id: userId,
-        email: input.email.toLowerCase(),
-        passwordHash,
-        displayName: input.displayName,
-        role,
-        createdAt: new Date(),
-        updatedAt: new Date(),
+      // Transaction synchrone : le hachage ci-dessus a rendu la main, un autre premier
+      // compte a pu être créé entre-temps.
+      db.transaction((tx) => {
+        if (isFirstUser && tx.select({ id: users.id }).from(users).limit(1).get()) {
+          throw new TRPCError({ code: 'CONFLICT', message: 'Setup is already completed' })
+        }
+        tx.insert(users).values({
+          id: userId,
+          email: input.email.toLowerCase(),
+          passwordHash,
+          displayName: input.displayName,
+          role,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }).run()
       })
 
       // Set session using nuxt-auth-utils
@@ -104,7 +132,11 @@ export const authRouter = router({
         .where(sql`${users.email} = ${id} OR normalize(${users.displayName}) = ${normalized}`)
         .limit(1)
 
+      const attemptKey = user?.id ?? normalized
+      if (loginLimiter.isBlocked(attemptKey)) throw tooManyAttempts()
+
       if (!user) {
+        loginLimiter.recordFailure(attemptKey)
         throw new TRPCError({
           code: 'UNAUTHORIZED',
           message: 'Invalid credentials',
@@ -114,11 +146,13 @@ export const authRouter = router({
       // Verify password
       const validPassword = await bcrypt.compare(input.password, user.passwordHash)
       if (!validPassword) {
+        loginLimiter.recordFailure(attemptKey)
         throw new TRPCError({
           code: 'UNAUTHORIZED',
           message: 'Invalid credentials',
         })
       }
+      loginLimiter.reset(attemptKey)
 
       // Set session using nuxt-auth-utils
       await setUserSession(ctx.event, {

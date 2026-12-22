@@ -1,5 +1,6 @@
-import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
+import { text as readText } from 'node:stream/consumers'
+import { getCurrentUser } from '../../utils/currentUser'
+import { safeGet } from '../../utils/safeRequest'
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
 const ALLOWED_HEADER_NAMES = new Set([
@@ -14,8 +15,7 @@ const ALLOWED_HEADER_NAMES = new Set([
 ])
 
 export default defineEventHandler(async (event) => {
-  const session = await getUserSession(event)
-  if (!session?.user) {
+  if (!await getCurrentUser(event)) {
     throw createError({ statusCode: 401, message: 'Unauthorized' })
   }
 
@@ -28,31 +28,34 @@ export default defineEventHandler(async (event) => {
   }
 
   const targetUrl = parseAndValidateTargetUrl(rawUrl)
-  await assertSafeRemoteTarget(targetUrl)
 
   const customHeaders = parseCustomHeaders(headersParam)
 
   try {
     const fetchHeaders = buildFetchHeaders(customHeaders, getHeader(event, 'range'))
 
-    const response = await fetch(targetUrl.toString(), {
-      headers: fetchHeaders,
-      redirect: 'follow',
-    })
+    const response = await safeGet(targetUrl, fetchHeaders)
+    // Le lecteur a fermé la page : inutile de continuer à télécharger.
+    event.node.res.once('close', () => response.destroy())
+    const status = response.statusCode ?? 502
 
-    if (!response.ok && response.status !== 206) {
-      const errorBody = await response.text().catch(() => '')
-      console.error(`[Proxy] Upstream error: ${response.status} ${response.statusText} | Host: ${targetUrl.host} | Body: ${errorBody.substring(0, 160)}`)
+    // Contenu d'un tiers servi depuis notre origine : jamais interprété comme une page.
+    setHeader(event, 'Content-Security-Policy', "sandbox; default-src 'none'")
+    setHeader(event, 'X-Content-Type-Options', 'nosniff')
+
+    if (status < 200 || status > 299) {
+      const errorBody = await readText(response).catch(() => '')
+      console.error(`[Proxy] Upstream error: ${status} ${response.statusMessage} | Host: ${targetUrl.host} | Body: ${errorBody.substring(0, 160)}`)
       throw createError({
-        statusCode: response.status,
-        message: `Upstream error: ${response.statusText}`,
+        statusCode: status,
+        message: `Upstream error: ${response.statusMessage}`,
       })
     }
 
-    const contentType = response.headers.get('content-type') || 'application/octet-stream'
+    const contentType = response.headers['content-type'] || 'application/octet-stream'
 
-    if (contentType.includes('text/html') && !targetUrl.pathname.endsWith('.m3u8') && !targetUrl.pathname.match(/\.srt$/i)) {
-      const body = await response.text()
+    if (contentType.toLowerCase().includes('text/html') && !targetUrl.pathname.endsWith('.m3u8') && !targetUrl.pathname.match(/\.srt$/i)) {
+      const body = await readText(response)
       const isCloudflare = body.includes('challenge-platform') || body.includes('Just a moment') || body.includes('cf-browser-verification')
       console.error(`[Proxy] Upstream returned HTML instead of media | Host: ${targetUrl.host} | Cloudflare: ${isCloudflare}`)
       throw createError({
@@ -62,7 +65,7 @@ export default defineEventHandler(async (event) => {
     }
 
     if (targetUrl.pathname.match(/\.srt$/i)) {
-      const text = await response.text()
+      const text = await readText(response)
       const vtt = 'WEBVTT\n\n' + text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
       setHeader(event, 'Content-Type', 'text/vtt')
       setHeader(event, 'Access-Control-Allow-Origin', '*')
@@ -70,7 +73,7 @@ export default defineEventHandler(async (event) => {
     }
 
     if (targetUrl.pathname.endsWith('.m3u8') || contentType.includes('mpegurl') || contentType.includes('x-mpegURL')) {
-      const text = await response.text()
+      const text = await readText(response)
       const rewritten = rewriteM3u8(text, targetUrl.toString(), headersParam || '')
 
       setHeader(event, 'Content-Type', 'application/vnd.apple.mpegurl')
@@ -78,31 +81,24 @@ export default defineEventHandler(async (event) => {
       return rewritten
     }
 
-    const respHeaders = response.headers
-    if (respHeaders.get('content-type')) {
-      setHeader(event, 'Content-Type', respHeaders.get('content-type')!)
-    }
-    if (respHeaders.get('content-length')) {
-      setHeader(event, 'Content-Length', respHeaders.get('content-length')!)
+    setHeader(event, 'Content-Type', contentType)
+    if (response.headers['content-length']) {
+      setHeader(event, 'Content-Length', Number(response.headers['content-length']))
     }
     setHeader(event, 'Access-Control-Allow-Origin', '*')
 
-    if (respHeaders.get('content-range')) {
-      setHeader(event, 'Content-Range', respHeaders.get('content-range')!)
+    if (response.headers['content-range']) {
+      setHeader(event, 'Content-Range', response.headers['content-range'])
     }
-    setHeader(event, 'Accept-Ranges', respHeaders.get('accept-ranges') || 'bytes')
+    setHeader(event, 'Accept-Ranges', response.headers['accept-ranges'] || 'bytes')
 
-    if (response.status === 206) {
+    if (status === 206) {
       setResponseStatus(event, 206, 'Partial Content')
     }
 
-    if (response.body) {
-      return sendStream(event, response.body as any)
-    }
-
-    return ''
+    return sendStream(event, response)
   } catch (error: any) {
-    if (error.statusCode) throw error
+    if (error.statusCode) throw createError({ statusCode: error.statusCode, message: error.message })
     console.error('[Proxy] Error:', error.message)
     throw createError({
       statusCode: 502,
@@ -192,78 +188,6 @@ function buildFetchHeaders(customHeaders: Record<string, string>, rangeHeader?: 
   }
 
   return fetchHeaders
-}
-
-async function assertSafeRemoteTarget(targetUrl: URL) {
-  const hostname = targetUrl.hostname.toLowerCase()
-
-  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
-    throw createError({ statusCode: 403, message: 'Local targets are forbidden' })
-  }
-
-  if (hostname.endsWith('.local') || hostname.endsWith('.internal')) {
-    throw createError({ statusCode: 403, message: 'Private network targets are forbidden' })
-  }
-
-  const directIpType = isIP(hostname)
-  if (directIpType && isPrivateIpAddress(hostname)) {
-    throw createError({ statusCode: 403, message: 'Private network targets are forbidden' })
-  }
-
-  if (!directIpType) {
-    let resolved
-    try {
-      resolved = await lookup(hostname, { all: true })
-    } catch {
-      throw createError({ statusCode: 400, message: 'Unable to resolve target host' })
-    }
-
-    if (!resolved.length) {
-      throw createError({ statusCode: 400, message: 'Unable to resolve target host' })
-    }
-
-    for (const entry of resolved) {
-      if (isPrivateIpAddress(entry.address)) {
-        throw createError({ statusCode: 403, message: 'Private network targets are forbidden' })
-      }
-    }
-  }
-}
-
-function isPrivateIpAddress(address: string): boolean {
-  const family = isIP(address)
-  if (family === 4) return isPrivateIPv4(address)
-  if (family === 6) return isPrivateIPv6(address)
-  return true
-}
-
-function isPrivateIPv4(address: string): boolean {
-  const parts = address.split('.').map(Number)
-  if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return true
-
-  const [a, b] = parts
-  if (a === 10) return true
-  if (a === 127) return true
-  if (a === 0) return true
-  if (a === 169 && b === 254) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 168) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  return false
-}
-
-function isPrivateIPv6(address: string): boolean {
-  const normalized = address.toLowerCase()
-  return normalized === '::1'
-    || normalized === '::'
-    || normalized.startsWith('fc')
-    || normalized.startsWith('fd')
-    || normalized.startsWith('fe80:')
-    || normalized.startsWith('::ffff:127.')
-    || normalized.startsWith('::ffff:10.')
-    || normalized.startsWith('::ffff:192.168.')
-    || /^::ffff:172\.(1[6-9]|2\d|3[0-1])\./.test(normalized)
-    || normalized.startsWith('::ffff:169.254.')
 }
 
 function rewriteM3u8(content: string, manifestUrl: string, headersParam: string): string {

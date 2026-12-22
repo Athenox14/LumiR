@@ -4,11 +4,20 @@ import { db } from '../../db'
 import { settings } from '../../db/schema'
 import { eq, inArray } from 'drizzle-orm'
 
+const PUBLIC_KEYS = ['appName', 'logoUrl', 'registrationEnabled']
+
+/** Les réglages contiennent des clés d'API : hors administration, seul l'utile à l'interface sort. */
+function canRead(role: string, key: string): boolean {
+  return role !== 'user' || PUBLIC_KEYS.includes(key) || /^plugin\.[^.]+\.enabled$/.test(key)
+}
+
 export const settingsRouter = router({
   // Get a single setting
   get: protectedProcedure
     .input(z.string())
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      if (!canRead(ctx.user.role, input)) return null
+
       const [setting] = await db
         .select()
         .from(settings)
@@ -21,12 +30,12 @@ export const settingsRouter = router({
   // Get multiple settings
   getMany: protectedProcedure
     .input(z.array(z.string()))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const results = await db
         .select()
         .from(settings)
 
-      const filtered = results.filter(s => input.includes(s.key))
+      const filtered = results.filter(s => input.includes(s.key) && canRead(ctx.user.role, s.key))
       const settingsMap: Record<string, unknown> = {}
 
       filtered.forEach(s => {
@@ -121,8 +130,7 @@ export const settingsRouter = router({
 
   // Get public settings (accessible without login)
   getPublic: publicProcedure.query(async () => {
-    const publicKeys = ['appName', 'logoUrl', 'registrationEnabled']
-    const results = await db.select().from(settings).where(inArray(settings.key, publicKeys))
+    const results = await db.select().from(settings).where(inArray(settings.key, PUBLIC_KEYS))
 
     const settingsMap: Record<string, unknown> = {}
     results.forEach(s => {

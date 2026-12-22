@@ -9,6 +9,7 @@ const { appName } = useAppName()
 
 useHead({ title: 'Setup' })
 
+const setupToken = ref('')
 const displayName = ref('')
 const email = ref('')
 const password = ref('')
@@ -30,7 +31,7 @@ onMounted(async () => {
 })
 
 async function handleSubmit() {
-  if (!displayName.value || !email.value || !password.value || !confirmPassword.value) {
+  if (!setupToken.value || !displayName.value || !email.value || !password.value || !confirmPassword.value) {
     error.value = t('auth.fillAllFields')
     return
   }
@@ -49,7 +50,7 @@ async function handleSubmit() {
   error.value = ''
 
   try {
-    await register(email.value, password.value, displayName.value)
+    await register(email.value, password.value, displayName.value, setupToken.value)
     useState<boolean | null>('needs-setup').value = false
     navigateTo('/')
   } catch (e: any) {
@@ -73,6 +74,18 @@ async function handleSubmit() {
     </div>
 
     <form class="space-y-4" @submit.prevent="handleSubmit">
+      <div>
+        <UiInput
+          v-model="setupToken"
+          type="password"
+          name="setup-token"
+          autocomplete="off"
+          :label="t('setup.setupToken')"
+          required
+        />
+        <p class="mt-1 text-xs text-text-muted">{{ t('setup.setupTokenHint') }}</p>
+      </div>
+
       <UiInput
         v-model="displayName"
         type="text"

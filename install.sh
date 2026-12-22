@@ -208,3 +208,4 @@ systemctl enable "$SERVICE_NAME" > /dev/null 2>&1
 systemctl start "$SERVICE_NAME"
 
 ok "LumiR installe avec succes."
+echo "Premier compte : le jeton d'installation est dans les journaux (journalctl -u $SERVICE_NAME | grep Setup)."
