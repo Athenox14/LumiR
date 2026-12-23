@@ -132,7 +132,8 @@ const BROWSER_VIDEO_CODECS = new Set(['h264', 'vp8', 'vp9', 'av1'])
 const BROWSER_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac'])
 const BROWSER_NATIVE_CONTAINERS = new Set(['.webm'])
 const HLS_COMPATIBLE_VIDEO = new Set(['h264'])
-const HLS_COMPATIBLE_AUDIO = new Set(['aac', 'mp3'])
+// Pas de mp3 : dans un segment MPEG-TS, Chrome refuse la piste (bufferAddCodecError) et rien ne se lit.
+const HLS_COMPATIBLE_AUDIO = new Set(['aac'])
 
 // ─── Probe ───────────────────────────────────────────────────────────────────
 
@@ -327,7 +328,9 @@ class FFmpegSession {
     }
 
     // Audio codec
-    if (decision.audioAction === 'reencode' || !HLS_COMPATIBLE_AUDIO.has(probe.audio[0]?.codec || '')) {
+    // La piste choisie, pas la première : un film peut mêler AAC et AC3.
+    const audio = probe.audio.find(a => a.index === this.audioTrackIndex) ?? probe.audio[0]
+    if (decision.audioAction === 'reencode' || !HLS_COMPATIBLE_AUDIO.has(audio?.codec || '')) {
       args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2')
       // Resample with async correction — absorbs clock drift between audio
       // and video streams (common after input-side -ss seeking).
