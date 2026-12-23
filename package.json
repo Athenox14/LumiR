@@ -11,7 +11,7 @@
     "db:studio": "drizzle-kit studio",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "node --import ./tests/register.mjs --test tests/security.test.ts"
+    "test": "node --experimental-transform-types --import ./tests/register.mjs --test tests/security.test.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",

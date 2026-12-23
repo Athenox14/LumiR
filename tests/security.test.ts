@@ -181,13 +181,13 @@ test('aucune route de lecture ne répond sans session ni adresse signée', async
 
   const { signedStreamQuery, signPlaylist } = await import('../server/utils/streamAccess')
   const request = (mediaId: string, query = '', session?: unknown) => ({
-    path: `/api/stream/${mediaId}/x${query}`, method: 'GET', session,
+    url: new URL(`http://x/${query}`), session,
     context: { params: { id: mediaId, trackIndex: '0', streamIndex: '0', quality: 'original', segment: 'segment-0.ts' } },
     node: { req: { headers: {} }, res: { setHeader() {}, getHeader() {} } },
   }) as any
   const statusOf = async (file: string, event: any) => {
     const handler = (await import(new URL(file.replaceAll('\\', '/').replaceAll('[', '%5B').replaceAll(']', '%5D'), root).href)).default
-    return handler(event).then(() => 200, (e: any) => e.statusCode)
+    return handler(event).then(() => 200, (e: any) => e.statusCode ?? e.status ?? e)
   }
   for (const file of files) {
     assert.equal(await statusOf(file, request('m')), 401, file)
