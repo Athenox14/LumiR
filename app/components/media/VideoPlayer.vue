@@ -80,12 +80,14 @@ function preheatSeek(positionSec: number, force = false) {
   if (segmentNumber === lastPreheatSegment) return
   lastPreheatSegment = segmentNumber
 
+  // Même version (piste audio, sous-titre incrusté) que celle en cours de lecture
+  const variant = new URLSearchParams(props.src.split('?')[1]).get('variant') ?? undefined
   const doFetch = () => {
     $fetch(`/api/stream/${props.mediaId}/preheat-seek`, {
       method: 'POST',
       // force=true only for actual user seeks — allows killing running ffmpeg
       // force=false for hover — only starts ffmpeg if not running
-      body: { position: positionSec, force },
+      body: { position: positionSec, force, variant },
     }).catch(() => {}) // Best-effort, ignore errors
   }
 
@@ -136,6 +138,7 @@ const playerSrc = computed(() => {
 // Save position before source change and load new source
 watch(() => props.src, (newSrc, oldSrc) => {
   if (!oldSrc || newSrc === oldSrc) return
+  lastPreheatSegment = -1
   const player = playerRef.value
   if (player && player.currentTime > 0) {
     pendingSeekPosition.value = player.currentTime

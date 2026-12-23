@@ -13,6 +13,7 @@ import { createReadStream, existsSync, statSync, readdirSync, unlinkSync, watch 
 import { mkdir, rm } from 'fs/promises'
 import { dirname, extname, join } from 'path'
 import { tmpdir } from 'os'
+import { DEFAULT_VARIANT, variantKey, type StreamVariant } from './streamVariant'
 
 // ─── Binary resolution ───────────────────────────────────────────────────────
 
@@ -134,6 +135,7 @@ const BROWSER_NATIVE_CONTAINERS = new Set(['.webm'])
 const HLS_COMPATIBLE_VIDEO = new Set(['h264'])
 // Pas de mp3 : dans un segment MPEG-TS, Chrome refuse la piste (bufferAddCodecError) et rien ne se lit.
 const HLS_COMPATIBLE_AUDIO = new Set(['aac'])
+const BITMAP_SUBTITLES = new Set(['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'])
 
 // ─── Probe ───────────────────────────────────────────────────────────────────
 
@@ -198,7 +200,6 @@ class FFmpegSession {
   private disposeTimer: ReturnType<typeof setTimeout> | null = null
   currentStartSegment = 0
   private decision: PlaybackDecision | null = null
-  private audioTrackIndex: number | undefined
   private stderrLog = ''
   /** True while start() is between killProcess and spawn — prevents polling loops from restarting */
   private isStarting = false
@@ -215,10 +216,18 @@ class FFmpegSession {
     public readonly filePath: string,
     public readonly clientId: string,
     public probe: ProbeResult,
+    private readonly variant: StreamVariant,
   ) {
     this.outputDir = join(HLS_DIR, clientId)
     this.totalSegments = Math.max(1, Math.ceil(probe.duration / SEGMENT_DURATION))
-    this.decision = MediaEngine.decide(probe)
+    // Une session produit toujours du HLS, même pour un fichier que le navigateur lirait seul :
+    // la vidéo est réencodée si elle n'est pas du H.264, ou si un sous-titre doit y être dessiné.
+    const copyVideo = variant.subtitle === undefined && HLS_COMPATIBLE_VIDEO.has(probe.video?.codec || '')
+    this.decision = {
+      ...MediaEngine.decide(probe),
+      mode: copyVideo ? 'remux' : 'transcode',
+      videoAction: copyVideo ? 'repackage' : 'reencode',
+    }
   }
 
   /** Update duration (e.g. from TMDB) when probe reported a wrong value */
@@ -253,15 +262,14 @@ class FFmpegSession {
         this.pendingSeekResolvers = []
 
         console.log(`[MediaEngine] Debounced seek: restarting at segment ${seg} (${resolvers.length} pending requests)`)
-        await this.start({ audioTrack: this.audioTrackIndex, startSegment: seg })
+        await this.start({ startSegment: seg })
         resolvers.forEach((r) => r())
       }, 100) // 100ms debounce — fast response for user seeks
     })
   }
 
   /** Start the ffmpeg process to generate HLS segments */
-  async start(opts?: { audioTrack?: number, startSegment?: number }) {
-    this.audioTrackIndex = opts?.audioTrack
+  async start(opts?: { startSegment?: number }) {
     const startSeg = opts?.startSegment ?? 0
     this.currentStartSegment = startSeg
     this.highestReady = startSeg - 1
@@ -303,12 +311,20 @@ class FFmpegSession {
     args.push('-i', this.filePath)
 
     // Stream mapping
-    args.push('-map', '0:v:0')
-    if (this.audioTrackIndex !== undefined) {
-      args.push('-map', `0:${this.audioTrackIndex}`)
+    const { audio: audioIndex, subtitle: subtitleIndex } = this.variant
+    if (subtitleIndex !== undefined) {
+      // Mis à la largeur de l'image et calé en bas : le sous-titre est souvent dessiné pour du 16:9
+      // alors que le film est recadré ou dans une autre définition.
+      args.push(
+        '-filter_complex',
+        `[0:${subtitleIndex}]scale=${probe.video?.width || 1920}:-1[sub];`
+        + '[0:v:0][sub]overlay=(W-w)/2:H-h:eof_action=pass,format=yuv420p[v]',
+        '-map', '[v]',
+      )
     } else {
-      args.push('-map', '0:a:0')
+      args.push('-map', '0:v:0')
     }
+    args.push('-map', audioIndex !== undefined ? `0:${audioIndex}` : '0:a:0')
 
     // Video codec
     if (decision.videoAction === 'reencode') {
@@ -316,7 +332,8 @@ class FFmpegSession {
       args.push('-profile:v', 'high', '-level', '4.1')
       // Force 8-bit YUV output even if source is 10-bit HEVC.
       // Using -vf format is more reliable than -pix_fmt for complex source formats.
-      args.push('-vf', 'format=yuv420p')
+      // (Avec un sous-titre incrusté, le filtre ci-dessus s'en charge.)
+      if (subtitleIndex === undefined) args.push('-vf', 'format=yuv420p')
       // Force keyframes at every segment boundary so segments are independently
       // decodable and seeking lands cleanly without A/V desync.
       args.push('-force_key_frames', `expr:gte(t,n_forced*${SEGMENT_DURATION})`)
@@ -329,7 +346,7 @@ class FFmpegSession {
 
     // Audio codec
     // La piste choisie, pas la première : un film peut mêler AAC et AC3.
-    const audio = probe.audio.find(a => a.index === this.audioTrackIndex) ?? probe.audio[0]
+    const audio = probe.audio.find(a => a.index === audioIndex) ?? probe.audio[0]
     if (decision.audioAction === 'reencode' || !HLS_COMPATIBLE_AUDIO.has(audio?.codec || '')) {
       args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2')
       // Resample with async correction — absorbs clock drift between audio
@@ -431,7 +448,7 @@ class FFmpegSession {
       '#EXTM3U',
       '#EXT-X-VERSION:3',
       `#EXT-X-STREAM-INF:BANDWIDTH=${bandwidth},RESOLUTION=${width}x${height},CODECS="avc1.640028,mp4a.40.2"`,
-      `video/0/original/playlist.m3u8`,
+      `video/0/${variantKey(this.variant)}/playlist.m3u8`,
     ].join('\n')
   }
 
@@ -483,7 +500,7 @@ class FFmpegSession {
     // If ffmpeg hasn't started yet (or was stopped), start from this segment
     // Skip if start() is already in progress (isStarting) to avoid race condition
     if (!this.process && !this.isStarting) {
-      await this.start({ audioTrack: this.audioTrackIndex, startSegment: Math.max(0, segmentNumber - 2) })
+      await this.start({ startSegment: Math.max(0, segmentNumber - 2) })
     }
 
     // All segments use the same timeout. With fs.watch() event-driven delivery,
@@ -523,7 +540,7 @@ class FFmpegSession {
         }
         restartAttempts++
         console.log(`[MediaEngine] ffmpeg not running while waiting for segment ${segmentNumber}, restart attempt ${restartAttempts}`)
-        await this.start({ audioTrack: this.audioTrackIndex, startSegment: Math.max(0, segmentNumber - 2) })
+        await this.start({ startSegment: Math.max(0, segmentNumber - 2) })
       }
 
       // Event-driven wait via fs.watch() — up to 5s per iteration before
@@ -638,7 +655,7 @@ class FFmpegSession {
 
     if (!this.process) {
       // No ffmpeg running — always start
-      await this.start({ audioTrack: this.audioTrackIndex, startSegment: startSeg })
+      await this.start({ startSegment: startSeg })
     } else if (force) {
       // User actually seeked — OK to restart ffmpeg if needed
       const needsSeek = targetSeg > this.highestReady + SEEK_THRESHOLD
@@ -775,7 +792,9 @@ class FFmpegSession {
 
 // ─── Session factory ─────────────────────────────────────────────────────────
 
-async function getOrCreateSession(filePath: string, clientId: string, knownDurationSec?: number): Promise<FFmpegSession> {
+async function getOrCreateSession(filePath: string, mediaId: string, knownDurationSec?: number, variant: StreamVariant = {}): Promise<FFmpegSession> {
+  const key = variantKey(variant)
+  const clientId = key === DEFAULT_VARIANT ? mediaId : `${mediaId}~${key}`
   let session = sessions.get(clientId)
   if (session && session.filePath === filePath) {
     // Update duration if a better value is now available
@@ -794,7 +813,14 @@ async function getOrCreateSession(filePath: string, clientId: string, knownDurat
   if (knownDurationSec && knownDurationSec > probe.duration) {
     probe.duration = knownDurationSec
   }
-  session = new FFmpegSession(filePath, clientId, probe)
+  // Seules les pistes du fichier ouvrent une session : pas de ffmpeg lancé pour un index inventé.
+  if (variant.audio !== undefined && !probe.audio.some(a => a.index === variant.audio)) {
+    throw new Error(`Unknown audio track ${variant.audio}`)
+  }
+  if (variant.subtitle !== undefined && !probe.subtitles.some(s => s.index === variant.subtitle && BITMAP_SUBTITLES.has(s.codec))) {
+    throw new Error(`Subtitle track ${variant.subtitle} cannot be burned in`)
+  }
+  session = new FFmpegSession(filePath, clientId, probe, variant)
   sessions.set(clientId, session)
   return session
 }
@@ -913,8 +939,8 @@ export const MediaEngine = {
   },
 
   /** Create or retrieve a streaming session */
-  async createSession(filePath: string, clientId: string, knownDurationSec?: number): Promise<FFmpegSession> {
-    return getOrCreateSession(filePath, clientId, knownDurationSec)
+  async createSession(filePath: string, mediaId: string, knownDurationSec?: number, variant?: StreamVariant): Promise<FFmpegSession> {
+    return getOrCreateSession(filePath, mediaId, knownDurationSec, variant)
   },
 
   /** Preheat: start ffmpeg so segments are ready when the user clicks play */
@@ -924,8 +950,8 @@ export const MediaEngine = {
   },
 
   /** Preheat a specific timeline position */
-  async preheatSeek(filePath: string, clientId: string, positionSec: number, knownDurationSec?: number, force = false): Promise<void> {
-    const session = await getOrCreateSession(filePath, clientId, knownDurationSec)
+  async preheatSeek(filePath: string, clientId: string, positionSec: number, knownDurationSec?: number, force = false, variant?: StreamVariant): Promise<void> {
+    const session = await getOrCreateSession(filePath, clientId, knownDurationSec, variant)
     await session.preheatSeek(positionSec, force)
   },
 

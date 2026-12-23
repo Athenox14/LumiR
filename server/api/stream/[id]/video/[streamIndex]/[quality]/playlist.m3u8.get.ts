@@ -3,6 +3,7 @@ import { media } from '../../../../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { promises as fs } from 'fs'
 import { MediaEngine } from '../../../../../../utils/mediaEngine'
+import { parseVariant } from '../../../../../../utils/streamVariant'
 import { requireStreamAccess, signPlaylist } from '../../../../../../utils/streamAccess'
 
 export default defineEventHandler(async (event) => {
@@ -12,6 +13,11 @@ export default defineEventHandler(async (event) => {
 
   if (!id) {
     throw createError({ statusCode: 400, message: 'Media ID, stream index, and quality are required' })
+  }
+
+  const variant = parseVariant(getRouterParam(event, 'quality'))
+  if (!variant) {
+    throw createError({ statusCode: 400, message: 'Invalid stream variant' })
   }
 
   const [mediaItem] = await db
@@ -31,7 +37,7 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    const session = await MediaEngine.createSession(mediaItem.filePath, id, mediaItem.runtime ? mediaItem.runtime * 60 : undefined)
+    const session = await MediaEngine.createSession(mediaItem.filePath, id, mediaItem.runtime ? mediaItem.runtime * 60 : undefined, variant)
     // Don't preheat here: the first getSegment() call will start ffmpeg
     // at the correct position (e.g. saved resume position). Preheating at
     // segment 0 wastes work and forces an immediate seek when the player
