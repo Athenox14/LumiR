@@ -3,6 +3,7 @@ import { media } from '../../../../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { promises as fs } from 'fs'
 import { MediaEngine } from '../../../../../../utils/mediaEngine'
+import { parseVariant } from '../../../../../../utils/streamVariant'
 import { requireStreamAccess } from '../../../../../../utils/streamAccess'
 
 export default defineEventHandler(async (event) => {
@@ -17,6 +18,11 @@ export default defineEventHandler(async (event) => {
   }
 
   const segmentNumber = parseInt(segmentMatch[1]!, 10)
+
+  const variant = parseVariant(getRouterParam(event, 'quality'))
+  if (!variant) {
+    throw createError({ statusCode: 400, message: 'Invalid stream variant' })
+  }
 
   const [mediaItem] = await db
     .select()
@@ -39,7 +45,7 @@ export default defineEventHandler(async (event) => {
   event.node.req.on('close', () => abort.abort())
 
   try {
-    const session = await MediaEngine.createSession(mediaItem.filePath, id, mediaItem.runtime ? mediaItem.runtime * 60 : undefined)
+    const session = await MediaEngine.createSession(mediaItem.filePath, id, mediaItem.runtime ? mediaItem.runtime * 60 : undefined, variant)
     const segmentData = await session.getSegment(segmentNumber, abort.signal)
 
     setHeader(event, 'Content-Type', 'video/mp2t')

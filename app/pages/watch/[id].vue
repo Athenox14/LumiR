@@ -38,16 +38,15 @@ let lastTrackedWatchBucket = -1
 const selectedAudioTrack = ref<number | undefined>(undefined)
 
 const streamUrl = computed(() => {
-  let url = streamInfo.value?.streamUrl || ''
-  // Append audioTrack param for HLS streams when a specific track is selected
-  if (selectedAudioTrack.value !== undefined && url.includes('.m3u8')) {
-    url += (url.includes('?') ? '&' : '?') + `audioTrack=${selectedAudioTrack.value}`
-  }
-  // Append subtitleTrack param for burn-in subtitles (bitmap codecs rendered into video by ffmpeg)
-  if (selectedBurnInSubtitle.value !== undefined && url.includes('.m3u8')) {
-    url += (url.includes('?') ? '&' : '?') + `subtitleTrack=${selectedBurnInSubtitle.value}`
-  }
-  return url
+  const url = streamInfo.value?.streamUrl || ''
+  const variant = [
+    selectedAudioTrack.value !== undefined && `a${selectedAudioTrack.value}`,
+    // Sous-titre en image, dessiné dans la vidéo par le serveur
+    selectedBurnInSubtitle.value !== undefined && `s${selectedBurnInSubtitle.value}`,
+  ].filter(Boolean).join('-')
+  if (!url || !variant) return url
+  // Un fichier lu tel quel (/direct) n'a qu'une version : le choix d'une piste passe par le HLS
+  return `${url.replace('/direct?', '/master.m3u8?')}&variant=${variant}`
 })
 
 // Text-based subtitle codecs that ffmpeg can convert to WebVTT
