@@ -166,3 +166,41 @@ test('le relais transmet le média sans le laisser agir comme une page', async (
   assert.match(response.headers.get('content-security-policy') ?? '', /^sandbox/)
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
 })
+
+test('aucune route de lecture ne répond sans session ni adresse signée', async () => {
+  const h3 = await import('h3')
+  const { id } = await addUser('v', 'user')
+  Object.assign(globalThis, h3, {
+    defineEventHandler: (handler: unknown) => handler,
+    getUserSession: async (event: any) => event.session ?? {},
+  })
+  const { readdirSync } = await import('node:fs')
+  const root = new URL('../server/api/stream/[id]/', import.meta.url)
+  const files = (readdirSync(root, { recursive: true }) as string[]).filter(f => f.endsWith('.ts'))
+  assert.ok(files.length >= 11)
+
+  const { signedStreamQuery, signPlaylist } = await import('../server/utils/streamAccess')
+  const request = (mediaId: string, query = '', session?: unknown) => ({
+    path: `/api/stream/${mediaId}/x${query}`, method: 'GET', session,
+    context: { params: { id: mediaId, trackIndex: '0', streamIndex: '0', quality: 'original', segment: 'segment-0.ts' } },
+    node: { req: { headers: {} }, res: { setHeader() {}, getHeader() {} } },
+  }) as any
+  const statusOf = async (file: string, event: any) => {
+    const handler = (await import(new URL(file.replaceAll('\\', '/').replaceAll('[', '%5B').replaceAll(']', '%5D'), root).href)).default
+    return handler(event).then(() => 200, (e: any) => e.statusCode)
+  }
+  for (const file of files) {
+    assert.equal(await statusOf(file, request('m')), 401, file)
+    assert.equal(await statusOf(file, request('m', '?st=9999999999999.faux')), 401, file)
+  }
+
+  // Média inconnu : 404 montre que l'accès est passé.
+  const query = signedStreamQuery('m')
+  assert.equal(await statusOf('direct.get.ts', request('m', '', { user: { id } })), 404)
+  assert.equal(await statusOf('direct.get.ts', request('m', query)), 404)
+  assert.equal(await statusOf('direct.get.ts', request('autre', query)), 401)
+  assert.equal(await statusOf('info.get.ts', request('m', query)), 401) // sinon elle se renouvellerait sans fin
+
+  assert.equal(signPlaylist(request('m', query), '#EXTM3U\nsegment-0.ts'), `#EXTM3U\nsegment-0.ts${query}`)
+  assert.equal(signPlaylist(request('m'), '#EXTM3U\nsegment-0.ts'), '#EXTM3U\nsegment-0.ts')
+})

@@ -3,6 +3,7 @@ import { media } from '../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { promises as fs } from 'fs'
 import { MediaEngine } from '../../../utils/mediaEngine'
+import { requireUser } from '../../../utils/currentUser'
 
 /**
  * Preheat a specific position in the timeline.
@@ -12,6 +13,8 @@ import { MediaEngine } from '../../../utils/mediaEngine'
  * Body: { position: number } (seconds)
  */
 export default defineEventHandler(async (event) => {
+  await requireUser(event)
+
   const id = getRouterParam(event, 'id')
 
   if (!id) {

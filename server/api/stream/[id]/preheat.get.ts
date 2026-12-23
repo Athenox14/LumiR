@@ -3,8 +3,11 @@ import { media } from '../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { promises as fs } from 'fs'
 import { MediaEngine } from '../../../utils/mediaEngine'
+import { requireUser } from '../../../utils/currentUser'
 
 export default defineEventHandler(async (event) => {
+  await requireUser(event)
+
   const id = getRouterParam(event, 'id')
 
   if (!id) {

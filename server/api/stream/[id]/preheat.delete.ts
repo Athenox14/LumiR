@@ -1,6 +1,9 @@
 import { MediaEngine } from '../../../utils/mediaEngine'
+import { requireUser } from '../../../utils/currentUser'
 
 export default defineEventHandler(async (event) => {
+  await requireUser(event)
+
   const id = getRouterParam(event, 'id')
 
   if (!id) {
