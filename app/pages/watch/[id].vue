@@ -23,9 +23,11 @@ const { data: media, pending, error } = useAsyncData(
 useHead({ title: computed(() => media.value?.title || t('common.loading')) })
 
 // Detect stream type: native (direct) or HLS (transcode)
+// requestFetch transmet le cookie de session pendant le rendu serveur
+const requestFetch = useRequestFetch()
 const { data: streamInfo, pending: streamPending } = useAsyncData(
   `stream-info-${mediaId.value}`,
-  () => $fetch<{ isNative: boolean, streamUrl: string, duration: number }>(`/api/stream/${mediaId.value}/info`)
+  () => requestFetch<{ isNative: boolean, streamUrl: string, duration: number }>(`/api/stream/${mediaId.value}/info`)
 )
 
 // Track current playback position (for resuming after audio track switch)

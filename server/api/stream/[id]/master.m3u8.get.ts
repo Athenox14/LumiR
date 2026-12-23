@@ -3,8 +3,11 @@ import { media } from '../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { promises as fs } from 'fs'
 import { MediaEngine } from '../../../utils/mediaEngine'
+import { requireStreamAccess, signPlaylist } from '../../../utils/streamAccess'
 
 export default defineEventHandler(async (event) => {
+  await requireStreamAccess(event)
+
   const id = getRouterParam(event, 'id')
 
   if (!id) {
@@ -34,7 +37,7 @@ export default defineEventHandler(async (event) => {
     setHeader(event, 'Content-Type', 'application/vnd.apple.mpegurl')
     setHeader(event, 'Cache-Control', 'no-cache')
 
-    return send(event, playlist, 'application/vnd.apple.mpegurl')
+    return send(event, signPlaylist(event, playlist), 'application/vnd.apple.mpegurl')
   } catch (err: any) {
     console.error(`[MediaEngine] Master playlist failed for ${id}:`, err.message)
     throw createError({

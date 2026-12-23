@@ -1,10 +1,14 @@
+import { signedStreamQuery } from '../../../utils/streamAccess'
 import { db } from '../../../db'
 import { media } from '../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { promises as fs } from 'fs'
 import { MediaEngine } from '../../../utils/mediaEngine'
+import { requireUser } from '../../../utils/currentUser'
 
 export default defineEventHandler(async (event) => {
+  await requireUser(event)
+
   const id = getRouterParam(event, 'id')
 
   if (!id) {
@@ -38,7 +42,7 @@ export default defineEventHandler(async (event) => {
     isNative: info.mode === 'direct',
     mode: info.mode,
     reason: info.reason,
-    streamUrl: info.streamUrl,
+    streamUrl: info.streamUrl + signedStreamQuery(id),
     format: info.mode === 'direct' ? mediaItem.filePath.split('.').pop() : 'hls',
     duration: info.duration,
     estimatedLoad: info.estimatedLoad,

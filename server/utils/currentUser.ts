@@ -35,6 +35,13 @@ export async function getCurrentUser(event: H3Event): Promise<User | null> {
   return (user as User | undefined) ?? null
 }
 
+/** Pour les routes hors tRPC réservées aux comptes connectés. */
+export async function requireUser(event: H3Event): Promise<User> {
+  const user = await getCurrentUser(event)
+  if (!user) throw createError({ statusCode: 401, message: 'Unauthorized' })
+  return user
+}
+
 /** Pour les routes hors tRPC réservées aux administrateurs. */
 export async function requireAdmin(event: H3Event): Promise<User> {
   const user = await getCurrentUser(event)

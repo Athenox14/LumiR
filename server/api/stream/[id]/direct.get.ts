@@ -3,6 +3,7 @@ import { media } from '../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { createReadStream, statSync, promises as fs  } from 'fs'
 import { extname } from 'path'
+import { requireStreamAccess } from '../../../utils/streamAccess'
 
 // Formats natively supported by browsers (can be served directly with Range)
 const BROWSER_NATIVE = new Set(['.mp4', '.webm', '.m4v'])
@@ -14,6 +15,8 @@ const MIME_TYPES: Record<string, string> = {
 }
 
 export default defineEventHandler(async (event) => {
+  await requireStreamAccess(event)
+
   const id = getRouterParam(event, 'id')
 
   if (!id) {

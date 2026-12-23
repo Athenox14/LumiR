@@ -3,8 +3,11 @@ import { media } from '../../../../../../db/schema'
 import { eq } from 'drizzle-orm'
 import { promises as fs } from 'fs'
 import { MediaEngine } from '../../../../../../utils/mediaEngine'
+import { requireStreamAccess } from '../../../../../../utils/streamAccess'
 
 export default defineEventHandler(async (event) => {
+  await requireStreamAccess(event)
+
   const id = getRouterParam(event, 'id')
   const segmentParam = getRouterParam(event, 'segment') || ''
 
